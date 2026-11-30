@@ -34,7 +34,8 @@ function dropAiFields(
     prefix = false,
 ) {
     return rewriteFields(bytes, no, (data) =>
-        containsMarker(data, target) && aiPathMatches(data, path, target, prefix)
+        containsMarker(data, target) &&
+        aiPathMatches(data, path, target, prefix)
             ? undefined
             : data,
     );
@@ -231,11 +232,14 @@ function removeAi(object: ProtoNode) {
                 changed =
                     rewriteUnknownField(panel.renderer, 10, (footer) =>
                         containsMarker(footer, AI_PANEL) &&
-                        aiPathMatches(footer, [
-                            260791572, 1, 153515154, 172660663, 1, 168777401, 5,
-                            413471385, 1, 2553, 997, 3, 3, 170382688, 1,
-                            169495254, 138681778, 1,
-                        ])
+                        aiPathMatches(
+                            footer,
+                            [
+                                260791572, 1, 153515154, 172660663, 1,
+                                168777401, 5, 413471385, 1, 2553, 997, 3, 3,
+                                170382688, 1, 169495254, 138681778, 1,
+                            ],
+                        )
                             ? undefined
                             : footer,
                     ) || changed;

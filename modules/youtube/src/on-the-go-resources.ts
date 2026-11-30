@@ -80,9 +80,7 @@ function prepareOnTheGoResources(message: Message<"Next">) {
         let resource = binaryAt(entry.data, [196886555])!;
         let id = onTheGoResourceId(entry.data)!;
         const replacements: [Uint8Array, Uint8Array][] = [];
-        for (const dep of wireFields(resource, 5).filter(
-            (f) => f.wire === 2,
-        )) {
+        for (const dep of wireFields(resource, 5).filter((f) => f.wire === 2)) {
             const name = utf8.decode(dep.data);
             if (bundledIds.has(name) || available.has(name)) continue;
             // Match public component names; fragment IDs are version-specific.
