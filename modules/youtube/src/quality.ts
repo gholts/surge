@@ -96,7 +96,11 @@ function cacheQuality(players: Message<"Player">[]) {
                 const label = format.find(
                     (field) => field.no === 26 && field.wire === 2,
                 );
-                if (label && /\bPremium\b/i.test(utf8.decode(label.data)))
+                // Field 56: qualityOrdinal (1100 = 1080p Enhanced bitrate / Premium).
+                if (
+                    value(56) === 1100 ||
+                    (label && /\bPremium\b/i.test(utf8.decode(label.data)))
+                )
                     (quality.premiumItags ??= []).push(itag);
             }
             if (

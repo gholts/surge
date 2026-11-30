@@ -9,13 +9,16 @@ function requestMain() {
             // Redirect discovery uses bodyless GETs.
             if ($request.method !== "GET" && $request.method !== "HEAD") {
                 const body = binaryRequestBody($request);
-                if (
-                    body?.length &&
-                    checkPlaybackKey(body, platformKey($request)) &&
-                    readOptions().autoHd !== false
-                ) {
-                    const output = preferInitialQuality(body);
-                    if (output !== body) result = { body: output };
+                const encrypted = body?.length
+                    ? bytesField(body, 3)
+                    : undefined;
+                const encryptKey = encrypted && bytesField(encrypted, 5);
+                if (body?.length && encryptKey?.length) {
+                    checkPlaybackKey(encryptKey, platformKey($request));
+                    if (readOptions().autoHd !== false) {
+                        const output = preferInitialQuality(body);
+                        if (output !== body) result = { body: output };
+                    }
                 }
             }
         } else if (path.endsWith("/videoplayback")) {
@@ -36,18 +39,34 @@ function requestMain() {
     }
 }
 function binaryRequestBody(request: SurgeRequest) {
-    const body = request.body;
+    const body = request.body as unknown;
     // JSC byte views may use another Uint8Array constructor.
     if (ArrayBuffer.isView(body))
         return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
-    if (body?.length)
+    if (
+        body instanceof ArrayBuffer ||
+        Object.prototype.toString.call(body) === "[object ArrayBuffer]"
+    )
+        return new Uint8Array(body as ArrayBuffer);
+    if (typeof body === "string" && body.length)
         throw new Error("YouTube requires binary-body-mode for request bodies");
+    if (
+        body != null &&
+        typeof (body as { length?: unknown }).length === "number" &&
+        (body as { length: number }).length > 0
+    )
+        throw new Error(
+            "YouTube unsupported request body type: " +
+                Object.prototype.toString.call(body),
+        );
     const length = Object.entries(request.headers ?? {}).find(
         ([name]) => name.toLowerCase() === "content-length",
     )?.[1];
     if (Number(length) > 0)
         throw new Error(
-            "YouTube request body unavailable; requires-body must be enabled",
+            "YouTube request body unavailable; requires-body must be enabled (body=" +
+                typeof body +
+                ")",
         );
 }
 function emptyPlayback() {
@@ -73,10 +92,7 @@ function prepareLogEvent(request: SurgeRequest): SurgeResult | undefined {
     for (const name of names) delete headers[name];
     return { headers };
 }
-function checkPlaybackKey(body: Uint8Array, platform: Platform) {
-    const encrypted = bytesField(body, 3);
-    const encryptKey = encrypted && bytesField(encrypted, 5);
-    if (!encryptKey?.length) return false;
+function checkPlaybackKey(encryptKey: Uint8Array, platform: Platform) {
     const expected = readConfig()[platform] as StoredKeys | undefined;
     for (const pair of keyCandidates(expected)) {
         try {

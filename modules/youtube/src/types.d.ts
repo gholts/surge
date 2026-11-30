@@ -81,7 +81,7 @@ interface SurgeRequest {
     url: string;
     method?: string;
     headers?: Record<string, string>;
-    body?: Uint8Array | string;
+    body?: Uint8Array | ArrayBuffer | string;
 }
 interface SurgeResult {
     body?: Uint8Array;

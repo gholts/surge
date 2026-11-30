@@ -1,4 +1,8 @@
-function setQuality(bytes: Uint8Array, quality: SelectedQuality | undefined) {
+function setQuality(
+    bytes: Uint8Array,
+    fields: WireField[],
+    quality: SelectedQuality | undefined,
+) {
     // Manual selection + sticky resolution prevent ABR downgrades.
     // Without a matching catalogue, keep the higher-quality preference.
     const values = new Map(
@@ -20,7 +24,7 @@ function setQuality(bytes: Uint8Array, quality: SelectedQuality | undefined) {
         seen = new Set<number>(),
         chunks: Uint8Array[] = [];
     let changed = false;
-    for (const field of wireFields(bytes)) {
+    for (const field of fields) {
         const value = field.wire === 0 ? values.get(field.no) : undefined;
         if (value !== undefined) {
             if (readInteger(field.data) === value) chunks.push(field.raw);
@@ -38,13 +42,25 @@ function setQuality(bytes: Uint8Array, quality: SelectedQuality | undefined) {
         }
     return changed ? concatBytes(chunks) : bytes;
 }
+function shouldPreserveQuality(fields: WireField[]) {
+    for (const field of fields) {
+        if (field.wire !== 0) continue;
+        // Field 40: enabledTrackTypesBitfield (bit 1 = video; 1 = audio-only).
+        if (field.no === 40 && (readInteger(field.data) & 2) === 0) return true;
+        // Field 34: visibility (5 = muted inline feed preview).
+        if (field.no === 34 && readInteger(field.data) === 5) return true;
+    }
+    return false;
+}
 function preferInitialQuality(bytes: Uint8Array) {
     // Edit ClientAbrState (field 2); preserve encrypted data and signed config.
     const fields = wireFields(bytes);
-    const states = fields.filter((field) => field.no === 2 && field.wire === 2);
-    if (states.length !== 1) return bytes;
+    const states = fields.filter((field) => field.no === 2);
     const state = states[0];
-    const output = setQuality(state.data, undefined);
+    if (states.length !== 1 || state.wire !== 2) return bytes;
+    const abr = wireFields(state.data);
+    if (shouldPreserveQuality(abr)) return bytes;
+    const output = setQuality(state.data, abr, undefined);
     return output === state.data
         ? bytes
         : concatBytes(
@@ -66,20 +82,19 @@ function selectQuality(
         const config = fields.find(
             (field) => field.no === 5 && field.wire === 2,
         );
-        const signed = config && bytesField(config.data, 1);
-        if (!signed?.length) return;
+        if (!config) return;
         const quality = readConfig(QUALITY_KEY, QUALITY_LIMIT)[
             decodeURIComponent(match[1])
         ];
         if (!validQuality(quality)) return;
+        const signed = bytesField(config.data, 1, true);
+        if (!signed?.length) return;
         // Copy complete allowed IDs; preserve signed config.
         const formats: Uint8Array[] = [],
             premium: Uint8Array[] = [];
-        for (const field of wireFields(signed)) {
-            if (field.no !== 6 || field.wire !== 2) continue;
-            const itag = wireFields(field.data).find(
-                (field) => field.no === 1 && field.wire === 0,
-            );
+        for (const field of wireFields(signed, 6)) {
+            if (field.wire !== 2) continue;
+            const itag = wireFields(field.data, 1).find((f) => f.wire === 0);
             if (!itag) continue;
             const id = readInteger(itag.data);
             if (!quality.itags.includes(id)) continue;
@@ -97,40 +112,28 @@ function selectQuality(
     }
 }
 function forceHighestQuality(bytes: Uint8Array, url: string) {
-    const fields = wireFields(bytes),
-        quality = selectQuality(fields, url);
-    const selected = fields.filter(
-        (field) => field.no === 17 && field.wire === 2,
-    );
-    const replaceFormats =
-        quality &&
-        (selected.length !== quality.formats.length ||
-            selected.some(
-                (field, i) => !sameBytes(field.data, quality.formats[i]),
-            ));
+    const fields = wireFields(bytes);
+    // Respect explicit manual quality picks on the active video.
+    if (fields.some((field) => field.no === 17 && field.wire === 2))
+        return bytes;
+    const states = fields.filter((field) => field.no === 1);
+    const state = states[0];
+    if (states.length > 1 || (state && state.wire !== 2)) return bytes;
+    const stateBytes = state?.data ?? new Uint8Array();
+    const abr = wireFields(stateBytes);
+    if (shouldPreserveQuality(abr)) return bytes;
+    const quality = selectQuality(fields, url);
+    const output = setQuality(stateBytes, abr, quality);
+    if (!quality && output === stateBytes) return bytes;
     const chunks: Uint8Array[] = [];
-    let found = false,
-        changed = !!replaceFormats;
     for (const field of fields) {
-        if (field.no === 1 && field.wire === 2) {
-            const state = setQuality(field.data, quality);
-            if (state === field.data) chunks.push(field.raw);
-            else {
-                chunks.push(varint(10), varint(state.length), state);
-                changed = true;
-            }
-            found = true;
-        } else if (replaceFormats && field.no === 17 && field.wire === 2) {
-            continue;
-        } else chunks.push(field.raw);
+        if (field === state && output !== stateBytes)
+            chunks.push(varint(10), varint(output.length), output);
+        else chunks.push(field.raw);
     }
-    if (!found) {
-        const state = setQuality(new Uint8Array(), quality);
-        chunks.push(varint(10), varint(state.length), state);
-        changed = true;
-    }
-    if (replaceFormats)
+    if (!state) chunks.push(varint(10), varint(output.length), output);
+    if (quality)
         for (const format of quality.formats)
             chunks.push(varint(17 * 8 + 2), varint(format.length), format);
-    return changed ? concatBytes(chunks) : bytes;
+    return concatBytes(chunks);
 }
