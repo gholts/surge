@@ -387,7 +387,11 @@ function enableOnTheGo(message: Message<"Next">) {
         const id = utf8.decode(state);
         if (id === ON_THE_GO_MENU_ID) {
             // Native entries can advertise the feature but open a Premium offer.
-            if (!containsMarker(model, PREMIUM_UPSELL)) return false;
+            if (
+                !containsMarker(model, PREMIUM_UPSELL) &&
+                !containsMarker(model, PREMIUM_BROWSE_ID)
+            )
+                return false;
             replacement = index;
             source = item.data;
         }

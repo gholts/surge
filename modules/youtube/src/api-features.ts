@@ -54,23 +54,47 @@ function filterGuide(message: Message<"Guide">, parameters: Options) {
     });
     return changed;
 }
+function isPremiumSettingUpsell(item: Message<"SettingItem">) {
+    try {
+        return unknownFields(item).some((field) => {
+            if (field.no !== 61520386 || field.wire !== 2) return false;
+            const id = binaryAt(field.data, [1, 48687626, 2]);
+            return !!id && sameBytes(id, PREMIUM_BROWSE_ID);
+        });
+    } catch {
+        return false;
+    }
+}
 function addPremiumSettings(message: Message<"Setting">) {
     let changed = false;
-    visitObjects(message, (object) => {
-        const category = object as Message<"SettingCategoryCollectionRenderer">;
-        if (category.categoryId !== 10135) return;
-        const endpoint = (enabled: boolean): Message<"ServiceEndpoint"> => ({
-            setClientSettingEndpoint: {
-                settingData: {
-                    clientSettingEnum: { item: 151 },
-                    boolValue: enabled,
-                },
+    for (const key of ["settingItems", "collectionItems"] as const) {
+        const items = message[key];
+        const keep = items.filter((item) => !isPremiumSettingUpsell(item));
+        if (keep.length !== items.length) {
+            setField(message, key, keep);
+            changed = true;
+        }
+    }
+    const endpoint = (enabled: boolean): Message<"ServiceEndpoint"> => ({
+        setClientSettingEndpoint: {
+            settingData: {
+                clientSettingEnum: { item: 151 },
+                boolValue: enabled,
             },
-        });
+        },
+    });
+    // General (10005) and Playback (10135) hold PiP in settingItems; collectionItems keeps them empty.
+    for (const item of message.settingItems) {
+        const category = item.settingCategoryCollectionRenderer;
+        if (
+            !category ||
+            (category.categoryId !== 10135 && category.categoryId !== 10005)
+        )
+            continue;
         if (
             !category.subSettings.some(
-                (item) =>
-                    item.settingBooleanRenderer?.enableServiceEndpoint
+                (sub) =>
+                    sub.settingBooleanRenderer?.enableServiceEndpoint
                         ?.setClientSettingEndpoint?.settingData
                         ?.clientSettingEnum?.item === 151,
             )
@@ -87,23 +111,28 @@ function addPremiumSettings(message: Message<"Setting">) {
                 },
             ]);
         }
-    });
-    const background = message.settingItems.find(
-        (item) => item.backgroundPlayBackSettingRenderer,
-    )?.backgroundPlayBackSettingRenderer;
-    if (background) {
-        changed = setField(background, "backgroundPlayback", true) || changed;
-    } else {
-        changed = true;
-        setField(message, "settingItems", [
-            ...message.settingItems,
-            {
-                backgroundPlayBackSettingRenderer: {
-                    backgroundPlayback: true,
-                    icon: { iconType: 1093 },
+    }
+    for (const key of ["settingItems", "collectionItems"] as const) {
+        const items = message[key];
+        if (key === "collectionItems" && !items.length) continue;
+        const background = items.find(
+            (item) => item.backgroundPlayBackSettingRenderer,
+        )?.backgroundPlayBackSettingRenderer;
+        if (background) {
+            changed =
+                setField(background, "backgroundPlayback", true) || changed;
+        } else {
+            changed = true;
+            setField(message, key, [
+                ...items,
+                {
+                    backgroundPlayBackSettingRenderer: {
+                        backgroundPlayback: true,
+                        icon: { iconType: 1093 },
+                    },
                 },
-            },
-        ]);
+            ]);
+        }
     }
     return changed;
 }

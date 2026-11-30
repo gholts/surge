@@ -42,8 +42,8 @@ function prepareOnTheGoResources(message: Message<"Next">) {
     if (!updates) return;
     const available = new Set<string>(),
         defined = new Set<string>();
-    for (const field of wireFields(updates)) {
-        if (field.no !== 1 || field.wire !== 2) continue;
+    for (const field of wireFields(updates, 1)) {
+        if (field.wire !== 2) continue;
         const id = onTheGoResourceId(field.data);
         if (id) {
             available.add(id);
@@ -51,17 +51,25 @@ function prepareOnTheGoResources(message: Message<"Next">) {
         }
         const report = binaryAt(field.data, [328964737]);
         if (!report) continue;
-        for (const item of wireFields(report)) {
-            if (item.no !== 1 || item.wire !== 2) continue;
+        for (const item of wireFields(report, 1)) {
+            if (item.wire !== 2) continue;
             const name = binaryAt(item.data, [1]);
-            const status = wireFields(item.data).find(
-                (f) => f.no === 2 && f.wire === 0,
-            );
+            const status = wireFields(item.data, 2).find((f) => f.wire === 0);
             // 1 = client has it; 2 = attached to response.
             if (name && status && [1, 2].includes(numberValue(status.data)))
                 available.add(utf8.decode(name));
         }
     }
+    // Reuse a compatible native template when the client already has it.
+    const rootPrefix = ON_THE_GO_BUNDLE_TEMPLATE.slice(
+        0,
+        ON_THE_GO_BUNDLE_TEMPLATE.indexOf("|") + 1,
+    );
+    const existing = rootPrefix
+        ? [...available].filter((value) => value.startsWith(rootPrefix))
+        : [];
+    if (existing.length === 1)
+        return { template: existing[0], framework: framework! };
     const bundled = wireFields(decodeBase64(ON_THE_GO_RESOURCES_BASE64));
     const bundledIds = new Set(
         bundled.map((field) => onTheGoResourceId(field.data)),
@@ -72,8 +80,8 @@ function prepareOnTheGoResources(message: Message<"Next">) {
         let resource = binaryAt(entry.data, [196886555])!;
         let id = onTheGoResourceId(entry.data)!;
         const replacements: [Uint8Array, Uint8Array][] = [];
-        for (const dep of wireFields(resource).filter(
-            (f) => f.no === 5 && f.wire === 2,
+        for (const dep of wireFields(resource, 5).filter(
+            (f) => f.wire === 2,
         )) {
             const name = utf8.decode(dep.data);
             if (bundledIds.has(name) || available.has(name)) continue;
