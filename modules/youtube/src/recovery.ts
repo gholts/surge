@@ -15,12 +15,32 @@ function keyCandidates(stored: StoredKeys | undefined): StoredKeys[] {
     );
 }
 
-function clearKeys(platform: Platform | undefined, expected: unknown) {
+function clearKeys(
+    platform: Platform | undefined,
+    expected: unknown,
+    purge = false,
+) {
     if (platform === undefined || expected === undefined) return;
     const config = readConfig();
     if (!Object.hasOwn(config, platform)) return;
     if (JSON.stringify(config[platform]) === JSON.stringify(expected)) {
-        delete config[platform];
+        const current = expected as StoredKeys;
+        const previous = purge
+            ? []
+            : keyCandidates(current)
+                  .slice(0, 3)
+                  .map(({ clientKey, encryptKey }) => ({
+                      clientKey,
+                      encryptKey,
+                  }));
+        if (previous.length) {
+            if (
+                current.clientKey === undefined &&
+                current.encryptKey === undefined
+            )
+                return;
+            config[platform] = { previous };
+        } else delete config[platform];
         return writeConfig(config);
     }
 }

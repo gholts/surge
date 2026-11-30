@@ -16,6 +16,7 @@ async function umpMain() {
             return $done();
         platform = platformKey($request);
         expected = readConfig()[platform] as StoredKeys | undefined;
+        if (expected === undefined) return $done();
         const keys: Uint8Array[] = [];
         for (const pair of keyCandidates(expected)) {
             try {
@@ -26,7 +27,7 @@ async function umpMain() {
             }
         }
         if (!keys.length) {
-            invalidStoredKey = expected !== undefined;
+            invalidStoredKey = true;
             throw new Error("YouTubeConfig requires a valid stored clientKey");
         }
         const options = readOptions({ blockGames: true });
@@ -43,7 +44,7 @@ async function umpMain() {
                 "HMAC verification failed"
         ) {
             try {
-                clearKeys(platform, expected);
+                clearKeys(platform, expected, invalidStoredKey);
             } catch (storeError) {
                 console.log("YouTube key recovery: " + storeError);
             }
