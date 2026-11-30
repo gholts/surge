@@ -11,15 +11,20 @@ function aiPathMatches(
         return prefix
             ? sameBytes(bytes.subarray(0, target.length), target)
             : sameBytes(bytes, target);
-    return wireFields(bytes).some(
+    return wireFields(bytes, path[0]).some(
         (field) =>
-            field.no === path[0] &&
             field.wire === 2 &&
             aiPathMatches(field.data, path.slice(1), target, prefix),
     );
 }
 
 const AI_CARD = [8, 2, 169495254, 138681778, 1];
+const AI_BUTTON = [461054335, 4, 169495254, 138681778, 1];
+const AI_MENU_ITEM = [489973921, 997, 3, 3, 169495254, 138681778, 1];
+const AI_ATTRIBUTE_ITEM = [
+    2, 36905, 1, 1, 168777401, 5, 413471385, 1, 482513220, 997, 3, 3, 169495254,
+    174116574, 1, 204158123, 170382688, 1, 169495254, 138681778, 1,
+];
 
 function dropAiFields(
     bytes: Uint8Array,
@@ -29,30 +34,46 @@ function dropAiFields(
     prefix = false,
 ) {
     return rewriteFields(bytes, no, (data) =>
-        aiPathMatches(data, path, target, prefix) ? undefined : data,
+        containsMarker(data, target) && aiPathMatches(data, path, target, prefix)
+            ? undefined
+            : data,
+    );
+}
+
+function dropAiMenuItems(bytes: Uint8Array, no: number) {
+    return rewriteFields(bytes, no, (data) =>
+        containsMarker(data, AI_PANEL) &&
+        (aiPathMatches(data, AI_BUTTON) || aiPathMatches(data, AI_MENU_ITEM))
+            ? undefined
+            : data,
     );
 }
 
 function removeAiActionBar(bytes: Uint8Array) {
+    if (!containsMarker(bytes, AI_PANEL)) return bytes;
     return rewriteFields(bytes, 1, (button) =>
-        aiPathMatches(button, [10, 461054335, 4, 169495254, 138681778, 1])
-            ? undefined
-            : rewriteBinaryPath(button, [10, 37098], (menu) =>
-                  dropAiFields(
-                      menu,
-                      3,
-                      [489973921, 997, 3, 3, 169495254, 138681778, 1],
-                  ),
-              ),
+        containsMarker(button, AI_PANEL)
+            ? aiPathMatches(button, [10, ...AI_BUTTON]) ||
+              aiPathMatches(button, [10, ...AI_MENU_ITEM])
+                ? undefined
+                : rewriteBinaryPath(button, [10, 37098], (menu) =>
+                      dropAiMenuItems(dropAiMenuItems(menu, 2), 3),
+                  )
+            : button,
     );
 }
 
 function removeAiQuickActions(bytes: Uint8Array) {
+    if (!containsMarker(bytes, AI_PANEL)) return bytes;
     return rewriteFields(bytes, 10, (button) => {
-        if (aiPathMatches(button, [15, 461054335, 4, 169495254, 138681778, 1]))
+        if (!containsMarker(button, AI_PANEL)) return button;
+        if (
+            aiPathMatches(button, [15, ...AI_BUTTON]) ||
+            aiPathMatches(button, [15, ...AI_MENU_ITEM])
+        )
             return;
         const primary = rewriteBinaryPath(button, [15, 37098], (menu) =>
-            dropAiFields(menu, 3, [461054335, 4, 169495254, 138681778, 1]),
+            dropAiMenuItems(dropAiMenuItems(menu, 2), 3),
         );
         return rewriteBinaryPath(primary, [6], (menu) =>
             dropAiFields(
@@ -72,6 +93,7 @@ function carouselParts(bytes: Uint8Array) {
 }
 
 function removeAiCarousel(bytes: Uint8Array) {
+    if (!containsMarker(bytes, AI_PANEL)) return bytes;
     return rewriteBinaryPath(bytes, [1], (carousel) => {
         const { fields, headers, cards } = carouselParts(carousel);
         // Keep header/card indices aligned (Comments vs Ask).
@@ -96,9 +118,14 @@ function removeAiCarousel(bytes: Uint8Array) {
 function isAiOnlyCarousel(object: ProtoNode) {
     try {
         return unknownFields(object).some((field) => {
-            if (field.no !== 408379376 || field.wire !== 2) return false;
-            const bodies = wireFields(field.data).filter(
-                (field) => field.no === 1 && field.wire === 2,
+            if (
+                field.no !== 408379376 ||
+                field.wire !== 2 ||
+                !containsMarker(field.data, AI_PANEL)
+            )
+                return false;
+            const bodies = wireFields(field.data, 1).filter(
+                (item) => item.wire === 2,
             );
             if (bodies.length !== 1) return false;
             const { headers, cards } = carouselParts(bodies[0].data);
@@ -113,7 +140,34 @@ function isAiOnlyCarousel(object: ProtoNode) {
     }
 }
 
+function isAiOnlyAttributeShelf(object: ProtoNode) {
+    try {
+        return unknownFields(object).some((field) => {
+            if (
+                field.no !== 312131490 ||
+                field.wire !== 2 ||
+                !containsMarker(field.data, AI_PANEL)
+            )
+                return false;
+            const shelf = bytesField(field.data, 20, true);
+            if (!shelf) return false;
+            const items = wireFields(shelf, 17).filter(
+                (item) => item.wire === 2,
+            );
+            return (
+                items.length > 0 &&
+                items.every((item) =>
+                    aiPathMatches(item.data, AI_ATTRIBUTE_ITEM),
+                )
+            );
+        });
+    } catch {
+        return false;
+    }
+}
+
 function removeAiElement(bytes: Uint8Array) {
+    if (!containsMarker(bytes, AI_PANEL)) return bytes;
     return rewriteBinaryPath(
         bytes,
         [153515154, 172660663, 1, 168777401, 5],
@@ -137,6 +191,7 @@ function removeAiElement(bytes: Uint8Array) {
 }
 
 function removeAiSummary(bytes: Uint8Array) {
+    if (!containsMarker(bytes, AI_SUMMARY)) return bytes;
     const result = dropAiFields(bytes, 45, [], AI_SUMMARY, true);
     // Remove summary updates; keep inline playback commands.
     return rewriteBinaryPath(
@@ -175,14 +230,12 @@ function removeAi(object: ProtoNode) {
                 if (!panel.renderer) continue;
                 changed =
                     rewriteUnknownField(panel.renderer, 10, (footer) =>
-                        aiPathMatches(
-                            footer,
-                            [
-                                260791572, 1, 153515154, 172660663, 1,
-                                168777401, 5, 413471385, 1, 2553, 997, 3, 3,
-                                170382688, 1, 169495254, 138681778, 1,
-                            ],
-                        )
+                        containsMarker(footer, AI_PANEL) &&
+                        aiPathMatches(footer, [
+                            260791572, 1, 153515154, 172660663, 1, 168777401, 5,
+                            413471385, 1, 2553, 997, 3, 3, 170382688, 1,
+                            169495254, 138681778, 1,
+                        ])
                             ? undefined
                             : footer,
                     ) || changed;
@@ -197,13 +250,23 @@ function removeAi(object: ProtoNode) {
                 ) || changed;
         changed =
             rewriteUnknownField(object, 216561405, (metadata) =>
-                rewriteBinaryPath(metadata, [1], removeAiElement),
+                containsMarker(metadata, AI_PANEL)
+                    ? rewriteBinaryPath(metadata, [1], removeAiElement)
+                    : metadata,
             ) || changed;
         changed =
             rewriteUnknownField(object, 386137609, removeAiQuickActions) ||
             changed;
         changed =
             rewriteUnknownField(object, 408379376, removeAiCarousel) || changed;
+        changed =
+            rewriteUnknownField(object, 312131490, (shelf) =>
+                containsMarker(shelf, AI_PANEL)
+                    ? rewriteBinaryPath(shelf, [20], (content) =>
+                          dropAiFields(content, 17, AI_ATTRIBUTE_ITEM),
+                      )
+                    : shelf,
+            ) || changed;
         const content = object as Message<"VideoContent">;
         if (content.element?.data)
             changed =
@@ -219,9 +282,20 @@ function removeAi(object: ProtoNode) {
         if ((object as Message<"VideoContext">).videoContent?.videoLockup)
             changed =
                 rewriteUnknownField(object, 6, (bindings) =>
-                    rewriteBinaryPath(bindings, [188490103], (collection) =>
-                        dropAiFields(collection, 1, [1], AI_SUMMARY, true),
-                    ),
+                    containsMarker(bindings, AI_SUMMARY)
+                        ? rewriteBinaryPath(
+                              bindings,
+                              [188490103],
+                              (collection) =>
+                                  dropAiFields(
+                                      collection,
+                                      1,
+                                      [1],
+                                      AI_SUMMARY,
+                                      true,
+                                  ),
+                          )
+                        : bindings,
                 ) || changed;
     } catch (error) {
         console.log("YouTube AI controls: " + error);

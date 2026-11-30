@@ -117,6 +117,7 @@ const schema = {
         [2, "maximumPlaybackRate", "uint"],
     ],
     PlayabilityStatus: [
+        [1, "status", "uint"],
         [21, "pictureInPictureRender", "PictureInPictureSupportedRenderer"],
         [11, "backgroundPlayerRender", "BackgroundSupportedRenderer"],
     ],

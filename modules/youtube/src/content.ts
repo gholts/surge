@@ -11,6 +11,7 @@ const LIVE_BADGE = textEncoder.encode("youtube_outline_experimental/live_24pt");
 const IMMERSIVE_LIVE = textEncoder.encode("immersive_live");
 const PREMIUM_UPSELL = textEncoder.encode("PApremium_upsell");
 const PREMIUM_BROWSE_ID = textEncoder.encode("SPunlimited");
+const PLAYABLES_BROWSE_ID = textEncoder.encode("FEmini_app_destination");
 function isAdLayout(eml: string | undefined, blockStore: boolean) {
     const layout = eml?.split("|")[0];
     return (
@@ -20,36 +21,17 @@ function isAdLayout(eml: string | undefined, blockStore: boolean) {
 }
 function containsMarker(bytes: Uint8Array, marker: Uint8Array = AD_TRACKING) {
     if (!marker.length) return true;
-    const end = bytes.length - marker.length;
-    let probes = 0,
-        windowStart = 0;
+    // Probe inside the marker: slashes are common throughout embedded URLs.
+    const pivot = marker.length >>> 1;
+    const last = bytes.length - marker.length + pivot;
     for (
-        let i = bytes.indexOf(marker[0]);
-        i >= 0 && i <= end;
-        i = bytes.indexOf(marker[0], i + 1)
+        let at = bytes.indexOf(marker[pivot], pivot);
+        at >= 0 && at <= last;
+        at = bytes.indexOf(marker[pivot], at + 1)
     ) {
-        let matched = true;
-        for (let j = 1; j < marker.length; j++)
-            if (bytes[i + j] !== marker[j]) {
-                matched = false;
-                break;
-            }
-        if (matched) return true;
-        if (++probes === 8) {
-            // Sparse candidates: native search. Dense prefixes: direct scan.
-            if (i - windowStart < 256)
-                return scanMarkerTail(bytes, marker, i + 1);
-            windowStart = i;
-            probes = 0;
-        }
-    }
-    return false;
-}
-function scanMarkerTail(bytes: Uint8Array, marker: Uint8Array, start: number) {
-    outer: for (let i = start; i <= bytes.length - marker.length; i++) {
-        for (let j = 0; j < marker.length; j++)
-            if (bytes[i + j] !== marker[j]) continue outer;
-        return true;
+        let i = 0;
+        while (i < marker.length && bytes[at - pivot + i] === marker[i]) i++;
+        if (i === marker.length) return true;
     }
     return false;
 }
@@ -57,6 +39,7 @@ function hasVerticalLiveTarget(lockup: Message<"VideoLockup">) {
     let bytes = unknownFields(lockup).find(
         (field) => field.no === 18 && field.wire === 2,
     )?.data;
+    if (!bytes || !containsMarker(bytes, IMMERSIVE_LIVE)) return false;
     // Use primary tap target; avatars may link to another live stream.
     try {
         for (const no of [4, 169495254, 462702848, 1, 139608561, 50, 7, 3]) {
@@ -75,19 +58,21 @@ function isStoreTab(item: ProtoValue) {
     try {
         const target = wireFields(
             decodeBase64(decodeURIComponent(params)),
-        ).find((field) => field.no === 2 && field.wire === 2);
+            2,
+        ).find((field) => field.wire === 2);
         return !!target && sameBytes(target.data, STORE_TAB);
     } catch {
         return false;
     }
 }
 function isPremiumBanner(bytes: Uint8Array) {
+    if (!containsMarker(bytes, PREMIUM_BROWSE_ID)) return false;
     // Match banner CTA browse ID across locales.
     const path = [2, 11, 1, 4, 170382656, 1, 169495254, 48687626, 2];
     function matches(bytes: Uint8Array, depth: number): boolean {
         if (depth === path.length) return sameBytes(bytes, PREMIUM_BROWSE_ID);
-        const fields = wireFields(bytes).filter(
-            (field) => field.no === path[depth] && field.wire === 2,
+        const fields = wireFields(bytes, path[depth]).filter(
+            (field) => field.wire === 2,
         );
         // Executor has multiple commands; other hops are singletons.
         return (
@@ -97,6 +82,51 @@ function isPremiumBanner(bytes: Uint8Array) {
     }
     try {
         return matches(bytes, 0);
+    } catch {
+        return false;
+    }
+}
+function isBlockedListItem(bytes: Uint8Array, blockGames: boolean) {
+    if (
+        !containsMarker(bytes, PREMIUM_BROWSE_ID) &&
+        !(blockGames && containsMarker(bytes, PLAYABLES_BROWSE_ID))
+    )
+        return false;
+    try {
+        const id = binaryAt(bytes, [997, 3, 3, 169495254, 48687626, 2]);
+        return (
+            !!id &&
+            (sameBytes(id, PREMIUM_BROWSE_ID) ||
+                (blockGames && sameBytes(id, PLAYABLES_BROWSE_ID)))
+        );
+    } catch {
+        return false;
+    }
+}
+function removeHeaderPremiumButton(message: ProtoNode) {
+    try {
+        return rewriteUnknownField(message, 13, (header) => {
+            if (!containsMarker(header, PREMIUM_BROWSE_ID)) return header;
+            return rewriteBinaryPath(
+                header,
+                [
+                    509923604, 2, 153515154, 172660663, 1, 168777401, 5,
+                    413471385, 1, 508686415, 5, 520990934, 1,
+                ],
+                (group) =>
+                    rewriteFields(group, 1, (button) => {
+                        if (!containsMarker(button, PREMIUM_BROWSE_ID))
+                            return button;
+                        const id = binaryAt(
+                            button,
+                            [461054335, 4, 169495254, 48687626, 2],
+                        );
+                        return id && sameBytes(id, PREMIUM_BROWSE_ID)
+                            ? undefined
+                            : button;
+                    }),
+            );
+        });
     } catch {
         return false;
     }
@@ -122,6 +152,8 @@ function isBlockedObject(
             field.wire === 2 &&
             (containsMarker(field.data) ||
                 (field.no === 325515470 && isPremiumBanner(field.data)) ||
+                (field.no === 489973921 &&
+                    isBlockedListItem(field.data, blockGames)) ||
                 (blockStore && field.no === 400157044) ||
                 field.no === 455507059 ||
                 (blockVerticalLive &&
@@ -145,6 +177,7 @@ function transformContent(
     }: Options = {},
 ) {
     let changed = transformMenus(message);
+    changed = removeHeaderPremiumButton(message) || changed;
     if (onTheGo)
         try {
             changed = enableOnTheGo(message as Message<"Next">) || changed;
@@ -189,7 +222,9 @@ function transformContent(
                 blockVerticalLive,
                 blockStore,
             ) ||
-                (blockAi && isAiOnlyCarousel(object)));
+                (blockAi &&
+                    (isAiOnlyCarousel(object) ||
+                        isAiOnlyAttributeShelf(object))));
         let empty = isAdLayout(
             (object as ContentNode).renderInfo?.layoutRender?.eml,
             blockStore,
@@ -378,7 +413,7 @@ function transformPlayer(player: Message<"Player">, parameters: Options) {
                 "pageadViewthroughconversion",
             ) || changed;
     const status = player.playabilityStatus;
-    if (status) {
+    if (status && !status.status) {
         const pip = status.pictureInPictureRender ?? {};
         setField(status, "pictureInPictureRender", pip);
         const ability = pip.pictureInPictureAbility ?? {};
