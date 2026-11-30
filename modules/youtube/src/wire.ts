@@ -1,4 +1,4 @@
-function wireFields(bytes: Uint8Array): WireField[] {
+function wireFields(bytes: Uint8Array, fieldNumber?: number): WireField[] {
     const fields: WireField[] = [];
     let offset = 0;
     function read() {
@@ -43,6 +43,7 @@ function wireFields(bytes: Uint8Array): WireField[] {
             } while (byte & 128);
         } else throw new Error("Unsupported protobuf wire type " + wire);
         if (offset > bytes.length) throw new Error("Truncated protobuf field");
+        if (fieldNumber !== undefined && no !== fieldNumber) continue;
         fields.push({
             no,
             wire,

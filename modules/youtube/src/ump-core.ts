@@ -26,7 +26,6 @@ class UmpReader {
         return value;
     }
     readPart() {
-        const start = this.offset;
         const type = this.readVarint(),
             length = this.readVarint();
         if (length > this.buffer.length - this.offset)
@@ -35,12 +34,7 @@ class UmpReader {
             );
         const data = this.buffer.subarray(this.offset, this.offset + length);
         this.offset += length;
-        return {
-            type,
-            data,
-            originalData: data,
-            raw: this.buffer.subarray(start, this.offset),
-        };
+        return { type, data };
     }
     get hasNext() {
         return this.offset < this.buffer.length;
@@ -91,9 +85,12 @@ class UmpWriter {
         )
             this.writeByte(Math.floor(value / 2 ** shift));
     }
-    writePart({ type, data }: { type: number; data: Uint8Array }) {
+    writeHeader(type: number, length: number) {
         this.writeVarint(type);
-        this.writeVarint(data.length);
+        this.writeVarint(length);
+    }
+    writePart({ type, data }: { type: number; data: Uint8Array }) {
+        this.writeHeader(type, data.length);
         this.ensureCapacity(data.length);
         this.buffer.set(data, this.length);
         this.length += data.length;
@@ -117,7 +114,7 @@ async function transformUmp(
     const reader = new UmpReader(body),
         chunks: Uint8Array[] = [];
     const players: Message<"Player">[] = [];
-    let changed = false;
+    let unchangedStart = 0;
     let rewriteNextPart = false;
     async function rewritePayload(bytes: Uint8Array) {
         const part = envelopeCodec.fromBinary(bytes);
@@ -162,40 +159,69 @@ async function transformUmp(
         if (options.autoHd !== false)
             for (const item of content.contents)
                 if (item.player) players.push(item.player);
-        if (!transformWatch(content, options)) return bytes;
-        const output = contentCodec.toBinary(content);
-        if (sameBytes(output, plaintext)) return bytes;
+        if (!transformWatch(content, options)) return;
+        const output = encodeChunks("OnesieInnertubeResponse", content);
+        if (sameOutput(output, plaintext)) return;
         const compressed = gzipped
-            ? await transformGzip(output, false)
-            : output;
+            ? await transformGzip(gzipInput(output.chunks), false)
+            : concatBytes(output.chunks);
         const encrypted = crypto.encrypt(compressed);
         setField(part, "encryptedContent", encrypted.encryptedContent);
         setField(part, "hmac", encrypted.hmac);
-        return envelopeCodec.toBinary(part);
+        return encodeChunks("EncryptedResponsePart", part);
     }
     while (reader.hasNext) {
+        const start = reader.offset;
         const part = reader.readPart();
         if (part.type === 10) {
-            const type = wireFields(part.data).find(
-                (field) => field.no === 1 && field.wire === 0,
+            const type = wireFields(part.data, 1).find(
+                (field) => field.wire === 0,
             );
             rewriteNextPart = !!type && numberValue(type.data) === 25;
         } else if (part.type === 11 && rewriteNextPart) {
-            part.data = await rewritePayload(part.data);
             rewriteNextPart = false;
-        }
-        if (part.data === part.originalData) chunks.push(part.raw);
-        else {
-            changed = true;
-            const writer = new UmpWriter(part.data.length + 10);
-            writer.writePart(part);
-            chunks.push(writer.finish());
+            const output = await rewritePayload(part.data);
+            if (!output) continue;
+            const header = new UmpWriter(10);
+            header.writeHeader(part.type, output.length);
+            chunks.push(body.subarray(unchangedStart, start), header.finish());
+            for (const chunk of output.chunks) chunks.push(chunk);
+            unchangedStart = reader.offset;
         }
     }
-    return { body: changed ? concatBytes(chunks) : body, players };
+    if (!chunks.length) return { body, players };
+    chunks.push(body.subarray(unchangedStart));
+    return { body: concatBytes(chunks), players };
 }
 
-async function transformGzip(bytes: Uint8Array, decompress: boolean) {
+function gzipInput(chunks: Uint8Array[]) {
+    // Consecutive wire fields usually occupy one span of the original buffer.
+    const spans: Uint8Array[] = [];
+    for (const chunk of chunks) {
+        if (!chunk.length) continue;
+        const last = spans[spans.length - 1];
+        if (
+            last &&
+            last.buffer === chunk.buffer &&
+            last.byteOffset + last.byteLength === chunk.byteOffset
+        ) {
+            spans[spans.length - 1] = new Uint8Array(
+                chunk.buffer,
+                last.byteOffset,
+                last.byteLength + chunk.byteLength,
+            );
+        } else {
+            // Bound the number of writes for heavily fragmented edits.
+            if (spans.length === 32) return [concatBytes(chunks)];
+            spans.push(chunk);
+        }
+    }
+    return spans;
+}
+async function transformGzip(
+    input: Uint8Array | Uint8Array[],
+    decompress: boolean,
+) {
     const stream = decompress
         ? new DecompressionStream("gzip")
         : new CompressionStream("gzip");
@@ -212,10 +238,11 @@ async function transformGzip(bytes: Uint8Array, decompress: boolean) {
                 throw new Error("UMP decompression exceeds 16 MiB");
             chunks.push(value);
         }
-        return concatBytes(chunks);
+        return chunks.length === 1 ? chunks[0] : concatBytes(chunks);
     })();
     const writing = (async () => {
-        await writer.write(bytes as Uint8Array<ArrayBuffer>);
+        for (const bytes of Array.isArray(input) ? input : [input])
+            await writer.write(bytes as Uint8Array<ArrayBuffer>);
         await writer.close();
     })();
     try {

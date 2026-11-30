@@ -78,9 +78,6 @@ function decodeMessage(
         if ((schema as Schema)[kind] && !contentTypes.has(kind)) {
             if (lazyNames?.has(name)) continue;
             (lazyNames ??= new Set<string>()).add(name);
-            const records = fields.filter(
-                (candidate) => candidate.spec?.[1] === name,
-            );
             state.type = type;
             state.deferred = true;
             Object.defineProperty(message, name, {
@@ -88,10 +85,10 @@ function decodeMessage(
                 configurable: true,
                 get() {
                     const value = repeated
-                        ? records.map((record) =>
-                              readField(record, depth, state),
-                          )
-                        : readField(records[0], depth, state);
+                        ? fields
+                              .filter((record) => record.spec?.[1] === name)
+                              .map((record) => readField(record, depth, state))
+                        : readField(field, depth, state);
                     Object.defineProperty(message, name, {
                         value,
                         enumerable: true,
@@ -125,31 +122,54 @@ function setField<M extends ProtoNode, K extends keyof M & string>(
     if (message[wireState]) markChanged(message[wireState], name);
     return true;
 }
-function encodeField(spec: FieldSpec, value: ProtoValue) {
-    const [no, , kind] = spec,
-        wire = kind === "bool" || kind === "uint" ? 0 : 2;
-    const data =
-        kind === "bytes"
-            ? (value as Uint8Array)
-            : kind === "string"
-              ? textEncoder.encode(value as string)
-              : kind === "bool"
-                ? varint(value ? 1 : 0)
-                : kind === "uint"
-                  ? varint(value as number)
-                  : encodeMessage(kind as MessageType, value as ProtoNode);
-    return concatBytes(
-        wire === 2
-            ? [varint(no * 8 + wire), varint(data.length), data]
-            : [varint(no * 8), data],
-    );
+type ProtoOutput = { chunks: Uint8Array[]; length: number };
+
+function appendBytes(out: ProtoOutput, bytes: Uint8Array) {
+    out.chunks.push(bytes);
+    out.length += bytes.length;
 }
-function encodeMessage(type: MessageType, message: ProtoNode) {
+
+function appendField(out: ProtoOutput, spec: FieldSpec, value: ProtoValue) {
+    const [no, , kind] = spec;
+    if (kind === "bool" || kind === "uint") {
+        appendBytes(out, varint(no * 8));
+        appendBytes(
+            out,
+            varint(kind === "bool" ? Number(!!value) : (value as number)),
+        );
+        return;
+    }
+    appendBytes(out, varint(no * 8 + 2));
+    if (kind === "bytes" || kind === "string") {
+        const bytes =
+            kind === "bytes"
+                ? (value as Uint8Array)
+                : textEncoder.encode(value as string);
+        appendBytes(out, varint(bytes.length));
+        appendBytes(out, bytes);
+        return;
+    }
+    // Reserve the length prefix. Children write directly to the same output.
+    const prefix = out.chunks.length;
+    out.chunks.push(EMPTY_BYTES);
+    const start = out.length;
+    appendMessage(out, kind as MessageType, value as ProtoNode);
+    const length = varint(out.length - start);
+    out.chunks[prefix] = length;
+    out.length += length.length;
+}
+
+const EMPTY_BYTES = new Uint8Array();
+
+function appendMessage(
+    out: ProtoOutput,
+    type: MessageType,
+    message: ProtoNode,
+) {
     const state = message[wireState];
-    if (state && !state.changed) return state.bytes;
+    if (state && !state.changed) return appendBytes(out, state.bytes);
     // Filter or append repeated values; preserve survivor order.
-    const chunks: Uint8Array[] = [],
-        remaining = new Map<string, Map<ProtoValue, ProtoValue>>(),
+    const remaining = new Map<string, Map<ProtoValue, ProtoValue>>(),
         handled = new Set<string>();
     const identity = (value: ProtoValue, kind: string) =>
         (schema as Schema)[kind]
@@ -175,7 +195,7 @@ function encodeMessage(type: MessageType, message: ProtoNode) {
     }
     for (const field of state?.fields ?? []) {
         if (!field.spec || !state!.changed!.has(field.spec[1])) {
-            chunks.push(field.raw);
+            appendBytes(out, field.raw);
             continue;
         }
         const [, name, kind, repeated] = field.spec;
@@ -185,22 +205,22 @@ function encodeMessage(type: MessageType, message: ProtoNode) {
             if (!pending.has(field.data)) continue;
             const value = pending.get(field.data)!;
             pending.delete(field.data);
-            chunks.push(
+            if (
                 !(schema as Schema)[kind] ||
-                    !(value as ProtoNode)[wireState]?.changed
-                    ? field.raw
-                    : encodeField(field.spec, value),
-            );
+                !(value as ProtoNode)[wireState]?.changed
+            )
+                appendBytes(out, field.raw);
+            else appendField(out, field.spec, value);
         } else {
             const value = message[name];
-            if (value !== undefined)
-                chunks.push(
-                    identity(value, kind) === field.data &&
-                        (!(schema as Schema)[kind] ||
-                            !(value as ProtoNode)[wireState]?.changed)
-                        ? field.raw
-                        : encodeField(field.spec, value),
-                );
+            if (value === undefined) continue;
+            if (
+                identity(value, kind) === field.data &&
+                (!(schema as Schema)[kind] ||
+                    !(value as ProtoNode)[wireState]?.changed)
+            )
+                appendBytes(out, field.raw);
+            else appendField(out, field.spec, value);
         }
     }
     for (const spec of schema[type]) {
@@ -208,13 +228,44 @@ function encodeMessage(type: MessageType, message: ProtoNode) {
         if (state && !state.changed!.has(name)) continue;
         if (repeated && remaining.has(name)) {
             for (const value of remaining.get(name)!.values())
-                chunks.push(encodeField(spec, value));
+                appendField(out, spec, value);
         } else if (!handled.has(name))
-            for (const value of values(spec))
-                chunks.push(encodeField(spec, value));
+            for (const value of values(spec)) appendField(out, spec, value);
     }
-    const output = concatBytes(chunks);
-    return state && sameBytes(output, state.bytes) ? state.bytes : output;
+}
+
+function encodeChunks(type: MessageType, message: ProtoNode) {
+    const out: ProtoOutput = { chunks: [], length: 0 };
+    appendMessage(out, type, message);
+    return out;
+}
+function sameOutput(out: ProtoOutput, original: Uint8Array) {
+    if (out.length !== original.length) return false;
+    let offset = 0;
+    for (const chunk of out.chunks) {
+        const start = offset;
+        offset += chunk.length;
+        if (
+            chunk.buffer === original.buffer &&
+            chunk.byteOffset === original.byteOffset + start
+        )
+            continue;
+        if (!sameBytes(chunk, original.subarray(start, offset))) return false;
+    }
+    return true;
+}
+function encodeField(spec: FieldSpec, value: ProtoValue) {
+    const out: ProtoOutput = { chunks: [], length: 0 };
+    appendField(out, spec, value);
+    return concatBytes(out.chunks);
+}
+function encodeMessage(type: MessageType, message: ProtoNode) {
+    const state = message[wireState];
+    if (state && !state.changed) return state.bytes;
+    const out = encodeChunks(type, message);
+    return state && sameOutput(out, state.bytes)
+        ? state.bytes
+        : concatBytes(out.chunks);
 }
 function codec<T extends MessageType>(type: T) {
     return {
