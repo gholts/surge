@@ -71,18 +71,32 @@ function prepareOnTheGoResources(message: Message<"Next">) {
     if (existing.length === 1)
         return { template: existing[0], framework: framework! };
     const bundled = wireFields(decodeBase64(ON_THE_GO_RESOURCES_BASE64));
-    const bundledIds = new Set(
-        bundled.map((field) => onTheGoResourceId(field.data)),
-    );
-    const missing: Uint8Array[] = [];
-    let template = ON_THE_GO_BUNDLE_TEMPLATE;
+    const templates: Uint8Array[] = [];
+    const fragments = new Map<string, Uint8Array>();
+    const bundledIds = new Set<string>();
     for (const entry of bundled) {
-        let resource = binaryAt(entry.data, [196886555])!;
-        let id = onTheGoResourceId(entry.data)!;
+        const id = onTheGoResourceId(entry.data);
+        if (!id) continue;
+        bundledIds.add(id);
+        const fragment = binaryAt(entry.data, [426171394]);
+        if (fragment) fragments.set(id, fragment);
+        else if (binaryAt(entry.data, [196886555])) templates.push(entry.data);
+    }
+    const missing: Uint8Array[] = [];
+    const neededFragments: string[] = [];
+    let template = ON_THE_GO_BUNDLE_TEMPLATE;
+    for (const entry of templates) {
+        let resource = binaryAt(entry, [196886555])!;
+        let id = onTheGoResourceId(entry)!;
         const replacements: [Uint8Array, Uint8Array][] = [];
         for (const dep of wireFields(resource, 5).filter((f) => f.wire === 2)) {
             const name = utf8.decode(dep.data);
-            if (bundledIds.has(name) || available.has(name)) continue;
+            if (available.has(name)) continue;
+            if (fragments.has(name)) {
+                neededFragments.push(name);
+                continue;
+            }
+            if (bundledIds.has(name)) continue;
             // Match public component names; fragment IDs are version-specific.
             const prefix = name.slice(0, name.indexOf("|") + 1);
             const matches = prefix
@@ -112,10 +126,25 @@ function prepareOnTheGoResources(message: Message<"Next">) {
                     return [field.raw];
                 }),
             );
-            if (onTheGoResourceId(entry.data) === template) template = id;
+            if (onTheGoResourceId(entry) === template) template = id;
         }
         if (!defined.has(id))
             missing.push(nativePath([1, 196886555], resource));
+    }
+    const attached = new Set<string>();
+    for (let i = 0; i < neededFragments.length; i++) {
+        const id = neededFragments[i];
+        if (available.has(id) || attached.has(id)) continue;
+        const fragment = fragments.get(id);
+        if (!fragment) return;
+        attached.add(id);
+        for (const dep of wireFields(fragment, 3).filter((f) => f.wire === 2)) {
+            const name = utf8.decode(dep.data);
+            if (!available.has(name) && !attached.has(name))
+                neededFragments.push(name);
+        }
+        if (!defined.has(id))
+            missing.push(nativePath([1, 426171394], fragment));
     }
     return {
         template,
