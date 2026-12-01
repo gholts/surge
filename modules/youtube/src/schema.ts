@@ -186,6 +186,7 @@ const schema = {
     ],
     SubSetting: [
         [61331416, "settingBooleanRenderer", "SettingBooleanRenderer"],
+        [76886494, "settingActionRenderer", "bytes"],
     ],
     SettingBooleanRenderer: [
         [5, "enableServiceEndpoint", "ServiceEndpoint"],

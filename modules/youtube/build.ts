@@ -22,6 +22,7 @@ const library = [
     "ai",
     ...controls,
     "content",
+    "app-icon",
     "api-features",
     "watch",
     "codec",
