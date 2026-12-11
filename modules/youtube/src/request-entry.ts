@@ -82,12 +82,10 @@ function prepareLogEvent(request: SurgeRequest): SurgeResult | undefined {
     const names = Object.keys(request.headers ?? {}).filter(
         (name) => name.toLowerCase() === "x-youtube-hot-hash-data",
     );
-    if (!names.length) return;
-    const platform = platformKey(request),
-        config = readConfig();
     if (
-        (config[platform] as StoredKeys | undefined)?.clientKey &&
-        config[hotFlagsKey(platform)] === HOT_FLAGS_VERSION
+        !names.length ||
+        (readConfig()[platformKey(request)] as StoredKeys | undefined)
+            ?.clientKey
     )
         return;
     const headers = { ...request.headers };

@@ -162,7 +162,6 @@ const schema = {
     Setting: [
         [6, "settingItems", "SettingItem", true],
         [7, "collectionItems", "SettingItem", true],
-        [777, "frameworkUpdates", "bytes"],
     ],
     SettingItem: [
         [
@@ -187,7 +186,6 @@ const schema = {
     ],
     SubSetting: [
         [61331416, "settingBooleanRenderer", "SettingBooleanRenderer"],
-        [76886494, "settingActionRenderer", "bytes"],
     ],
     SettingBooleanRenderer: [
         [5, "enableServiceEndpoint", "ServiceEndpoint"],

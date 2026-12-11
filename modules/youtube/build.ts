@@ -22,7 +22,6 @@ const library = [
     "ai",
     ...controls,
     "content",
-    "app-icon",
     "api-features",
     "watch",
     "codec",
@@ -75,7 +74,6 @@ const roles: Record<
             "storage",
             "recovery",
             "wire",
-            "integer",
             "wire-path",
             "platform",
             "key-entry",
@@ -171,16 +169,6 @@ export function build(role: Role) {
                 ";",
         );
     }
-    if (role === "response")
-        chunks.unshift(
-            "const APP_ICON_BUNDLE_BASE64 = " +
-                JSON.stringify(
-                    fs
-                        .readFileSync(path.join(dir, "assets/app-icon.pb"))
-                        .toString("base64"),
-                ) +
-                ";",
-        );
     return (
         "// Build: bun run build youtube\n" +
         "(() => {\n" +

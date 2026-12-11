@@ -91,17 +91,17 @@ function addPremiumSettings(message: Message<"Setting">) {
             (category.categoryId !== 10135 && category.categoryId !== 10005)
         )
             continue;
-        let subSettings = category.subSettings;
         if (
-            !subSettings.some(
+            !category.subSettings.some(
                 (sub) =>
                     sub.settingBooleanRenderer?.enableServiceEndpoint
                         ?.setClientSettingEndpoint?.settingData
                         ?.clientSettingEnum?.item === 151,
             )
         ) {
-            subSettings = [
-                ...subSettings,
+            changed = true;
+            setField(category, "subSettings", [
+                ...category.subSettings,
                 {
                     settingBooleanRenderer: {
                         itemId: 0,
@@ -109,22 +109,7 @@ function addPremiumSettings(message: Message<"Setting">) {
                         disableServiceEndpoint: endpoint(false),
                     },
                 },
-            ];
-        }
-        if (category.categoryId === 10005 && !hasAppIconSetting(subSettings)) {
-            const bundle = appIconBundle();
-            subSettings = [
-                ...subSettings,
-                {
-                    settingActionRenderer:
-                        bundle?.setting ?? makeAppIconSetting(),
-                },
-            ];
-            if (bundle) addAppIconResources(message, bundle.resources);
-        }
-        if (subSettings !== category.subSettings) {
-            changed = true;
-            setField(category, "subSettings", subSettings);
+            ]);
         }
     }
     for (const key of ["settingItems", "collectionItems"] as const) {
