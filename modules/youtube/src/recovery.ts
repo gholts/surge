@@ -1,3 +1,7 @@
+const HOT_FLAGS_VERSION = 1;
+function hotFlagsKey(platform: Platform) {
+    return platform + "HotFlags";
+}
 function keyCandidates(stored: StoredKeys | undefined): StoredKeys[] {
     if (!stored) return [];
     return [

@@ -75,6 +75,7 @@ const roles: Record<
             "storage",
             "recovery",
             "wire",
+            "integer",
             "wire-path",
             "platform",
             "key-entry",
