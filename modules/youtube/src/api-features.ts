@@ -65,7 +65,7 @@ function isPremiumSettingUpsell(item: Message<"SettingItem">) {
         return false;
     }
 }
-async function addPremiumSettings(message: Message<"Setting">) {
+function addPremiumSettings(message: Message<"Setting">) {
     let changed = false;
     for (const key of ["settingItems", "collectionItems"] as const) {
         const items = message[key];
@@ -112,7 +112,7 @@ async function addPremiumSettings(message: Message<"Setting">) {
             ];
         }
         if (category.categoryId === 10005 && !hasAppIconSetting(subSettings)) {
-            const bundle = await loadAppIconBundle();
+            const bundle = appIconBundle();
             subSettings = [
                 ...subSettings,
                 {

@@ -1,7 +1,7 @@
 type Route = {
     [T in MessageType]: readonly [
         T,
-        (message: Message<T>, options: Options) => boolean | Promise<boolean>,
+        (message: Message<T>, options: Options) => boolean,
     ];
 }[MessageType];
 const ROUTES = {
@@ -15,7 +15,7 @@ const ROUTES = {
     "account/get_setting": ["Setting", addPremiumSettings],
     get_watch: ["Watch", transformWatch],
 } as const satisfies Record<string, Route>;
-async function apiMain() {
+function apiMain() {
     try {
         const endpoint = $request.url.split("?")[0].split("/youtubei/v1/")[1];
         const route =
@@ -37,7 +37,7 @@ async function apiMain() {
         if (options.autoHd !== false)
             cacheQuality(responsePlayers(type, message));
         $done(
-            (await transform(message as never, options))
+            transform(message as never, options)
                 ? { body: messageCodec.toBinary(message) }
                 : undefined,
         );
