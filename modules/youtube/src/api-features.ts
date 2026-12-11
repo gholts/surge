@@ -65,7 +65,7 @@ function isPremiumSettingUpsell(item: Message<"SettingItem">) {
         return false;
     }
 }
-function addPremiumSettings(message: Message<"Setting">) {
+async function addPremiumSettings(message: Message<"Setting">) {
     let changed = false;
     for (const key of ["settingItems", "collectionItems"] as const) {
         const items = message[key];
@@ -112,10 +112,15 @@ function addPremiumSettings(message: Message<"Setting">) {
             ];
         }
         if (category.categoryId === 10005 && !hasAppIconSetting(subSettings)) {
+            const bundle = await loadAppIconBundle();
             subSettings = [
                 ...subSettings,
-                { settingActionRenderer: makeAppIconSetting() },
+                {
+                    settingActionRenderer:
+                        bundle?.setting ?? makeAppIconSetting(),
+                },
             ];
+            if (bundle) addAppIconResources(message, bundle.resources);
         }
         if (subSettings !== category.subSettings) {
             changed = true;

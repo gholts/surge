@@ -1,4 +1,4 @@
-// Client-side ChangeAppIconCommand (YTICommand ext 2266) via inline Elements sheet.
+// Native Premium sheet; its signed scripts expire, so keep an inline fallback.
 const APP_ICON_ITEM_ID = 581;
 const APP_ICON_BASE =
     "https://www.gstatic.com/youtube/img/premium/app_icon/app_icon_";
@@ -7,12 +7,7 @@ const APP_ICON_CHOICES = [
     [3, "icon2_v2", "Icon 2"],
     [2, "icon1", "Icon 3"],
     [4, "icon3_v3", "Icon 4"],
-    [8, "icon7_v2", "Icon 5"],
-    [6, "icon5", "Icon 6"],
-    [5, "icon4_v2", "Icon 7"],
-    [7, "icon6_v2", "Icon 8"],
 ] as const;
-const APP_ICONS_PER_ROW = 4;
 
 function nativeFloat(no: number, value: number) {
     const data = new Uint8Array(4);
@@ -127,29 +122,21 @@ function hasAppIconSetting(subSettings: Message<"SubSetting">[]) {
     });
 }
 
-function elmAppIconRow(start: number) {
-    return concatBytes([
+function makeAppIconSetting() {
+    const iconRow = concatBytes([
         nativePath([1, 160982084], new Uint8Array()),
         nativePath(
             [2, 168772996],
             concatBytes([
-                ...(start ? [nativePath([8, 1], elmPoints(16))] : []),
                 nativeField(10, 1),
                 nativeField(11, 5),
                 nativeField(12, 4),
             ]),
         ),
-        ...APP_ICON_CHOICES.slice(start, start + APP_ICONS_PER_ROW).map(
-            ([id, asset, label]) =>
-                nativeField(3, elmAppIconOption(id, asset, label)),
+        ...APP_ICON_CHOICES.map(([id, asset, label]) =>
+            nativeField(3, elmAppIconOption(id, asset, label)),
         ),
     ]);
-}
-
-function makeAppIconSetting() {
-    const iconRows: Uint8Array[] = [];
-    for (let i = 0; i < APP_ICON_CHOICES.length; i += APP_ICONS_PER_ROW)
-        iconRows.push(nativeField(3, elmAppIconRow(i)));
     const rootElement = concatBytes([
         nativePath([1, 160982084], new Uint8Array()),
         nativePath(
@@ -171,7 +158,7 @@ function makeAppIconSetting() {
             3,
             elmText("App icon", 18, 6, nativeField(3, elmPoints(16))),
         ),
-        ...iconRows,
+        nativeField(3, iconRow),
     ]);
     const showSheet = concatBytes([
         nativePath([1, 1, 441573002, 4, 153515154, 172660663], rootElement),
@@ -184,4 +171,54 @@ function makeAppIconSetting() {
         nativePath([8, 1], 221),
         nativeField(13, APP_ICON_ITEM_ID),
     ]);
+}
+
+async function loadAppIconBundle() {
+    try {
+        const bytes = new Uint8Array(
+            await new Response(
+                new Blob([decodeBase64(APP_ICON_GZIP_BASE64)])
+                    .stream()
+                    .pipeThrough(new DecompressionStream("gzip")),
+            ).arrayBuffer(),
+        );
+        const setting = bytesField(bytes, 1),
+            resources = bytesField(bytes, 2),
+            expiry = wireFields(bytes, 3)[0];
+        if (
+            setting &&
+            resources &&
+            expiry &&
+            Date.now() / 1000 < numberValue(expiry.data)
+        )
+            return { setting, resources };
+    } catch (error) {
+        console.log("YouTube app icon: " + error);
+    }
+}
+
+function addAppIconResources(
+    message: Message<"Setting">,
+    resources: Uint8Array,
+) {
+    const framework = message.frameworkUpdates;
+    const updates = framework && binaryAt(framework, [2]);
+    setField(
+        message,
+        "frameworkUpdates",
+        framework && updates
+            ? rewriteBinaryPath(framework, [2], () =>
+                  concatBytes([updates, resources]),
+              )
+            : concatBytes([
+                  ...(framework ? [framework] : []),
+                  nativeField(
+                      2,
+                      concatBytes([
+                          resources,
+                          nativePath([3, 1], Math.floor(Date.now() / 1000)),
+                      ]),
+                  ),
+              ]),
+    );
 }

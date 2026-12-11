@@ -162,6 +162,7 @@ const schema = {
     Setting: [
         [6, "settingItems", "SettingItem", true],
         [7, "collectionItems", "SettingItem", true],
+        [777, "frameworkUpdates", "bytes"],
     ],
     SettingItem: [
         [

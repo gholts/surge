@@ -115,3 +115,4 @@ type ContentNode = ProtoNode & {
 // Injected from assets by build.ts.
 declare const ON_THE_GO_BUNDLE_TEMPLATE: string;
 declare const ON_THE_GO_RESOURCES_BASE64: string;
+declare const APP_ICON_GZIP_BASE64: string;

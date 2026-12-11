@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { compile, emitModule, emitScript } from "../../tools/lib";
 type Schema = Record<
     string,
@@ -171,6 +172,17 @@ export function build(role: Role) {
                 ";",
         );
     }
+    if (role === "response")
+        chunks.unshift(
+            "const APP_ICON_GZIP_BASE64 = " +
+                JSON.stringify(
+                    gzipSync(
+                        fs.readFileSync(path.join(dir, "assets/app-icon.pb")),
+                        { level: 9 },
+                    ).toString("base64"),
+                ) +
+                ";",
+        );
     return (
         "// Build: bun run build youtube\n" +
         "(() => {\n" +
