@@ -1,0 +1,1 @@
+DPkg::Post-Invoke { "[ ! -x /usr/local/sbin/sing-box-restart-if-updated ] || /usr/local/sbin/sing-box-restart-if-updated || true"; };

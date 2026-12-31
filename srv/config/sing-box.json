@@ -1,0 +1,25 @@
+{
+    "log": {
+        "level": "info",
+        "timestamp": true
+    },
+    "inbounds": [
+        {
+            "type": "snell",
+            "tag": "snell-v6-in",
+            "listen": "::",
+            "listen_port": 8443,
+            "reuse_addr": true,
+            "tcp_fast_open": true,
+            "version": 6,
+            "psk": "",
+            "mode": "default"
+        }
+    ],
+    "outbounds": [
+        {
+            "type": "direct",
+            "tag": "direct"
+        }
+    ]
+}

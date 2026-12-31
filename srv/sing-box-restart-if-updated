@@ -1,0 +1,10 @@
+#!/bin/sh
+pid=$(systemctl show -p MainPID --value sing-box.service)
+[ "${pid:-0}" != 0 ] || exit 0
+case $(readlink "/proc/$pid/exe") in
+*'(deleted)') ;;
+*) exit 0 ;;
+esac
+/usr/bin/sing-box check -C /etc/sing-box || exit 0
+systemctl daemon-reload
+systemctl restart sing-box.service
