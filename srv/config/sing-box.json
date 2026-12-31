@@ -1,4 +1,5 @@
 {
+    "$schema": "https://sing-box.sagernet.org/schema.json",
     "log": {
         "level": "info",
         "timestamp": true
@@ -12,7 +13,7 @@
             "reuse_addr": true,
             "tcp_fast_open": true,
             "version": 6,
-            "psk": "",
+            "psk": "PSK",
             "mode": "default"
         }
     ],

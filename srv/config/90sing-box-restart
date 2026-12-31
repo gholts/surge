@@ -1,1 +1,1 @@
-DPkg::Post-Invoke { "[ ! -x /usr/local/sbin/sing-box-restart-if-updated ] || /usr/local/sbin/sing-box-restart-if-updated || true"; };
+DPkg::Post-Invoke { "readlink /proc/$(systemctl show -p MainPID --value sing-box)/exe | grep -q deleted && sing-box check -C /etc/sing-box && systemctl restart sing-box || true"; };
